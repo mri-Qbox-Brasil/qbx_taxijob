@@ -12,12 +12,16 @@
         "person_was_dropped_off": "تم إنزال الشخص",
         "npc_on_gps": "تم الاشاة لك في الخريطة عن المكان",
         "go_to_location": "إحضار إلى الموقع المحدد",
-        "vehicle_parking": "[~g~E~w~] - ﺕﺍﺭﺍﻳﺳﻟﺍ ﺝﺍﺭﻏ",
+        "vehicle_parking": "[E] - ﺕﺍﺭﺍﻳﺳﻟﺍ ﺝﺍﺭﻏ",
         "job_vehicles": "[~g~E~w~] - ﻞﻤﻌﻟﺍ ﺝﺍﺭﻏ",
-        "drop_off_npc": "[~g~E~w~] - ﺎﻨﻠﺻﻭ",
-        "call_npc": "[~g~E~w~] - ﺐﻛﺭﺍ",
+        "drop_off_npc": "[E] - ﺎﻨﻠﺻﻭ",
+        "call_npc": "[E] - ﺐﻛﺭﺍ",
         "blip_name": "ﻲﺴﻛﺎﺘﻟﺍ ﺰﻛﺮﻣ",
-        "taxi_label_1": "تاكسي"
+        "taxi_label_1": "تاكسي",
+        "no_spawn_point": "تعذر العثور على مكان لإحضار التاكسي",
+        "taxi_returned": "تم ركن التاكسي",
+        "request_taxi": "[E] - طلب تاكسي",
+        "request_taxi_target": "طلب تاكسي"
     },
     "menu": {
         "taxi_menu_header": "سيارات التاكسي",
