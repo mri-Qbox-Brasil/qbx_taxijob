@@ -34,6 +34,7 @@ local NpcData = {
 }
 
 local taxiPed = nil
+local taxiBlip = nil
 
 local function resetNpcTask()
     NpcData = {
@@ -56,6 +57,21 @@ local function resetMeter()
         currentFare = 0,
         distanceTraveled = 0
     }
+end
+
+local function setMeterActive(active)
+    -- the page can only switch between on and off
+    if meterActive ~= active then
+        SendNUIMessage({
+            action = 'toggleMeter'
+        })
+        meterActive = active
+    end
+
+    resetMeter()
+    SendNUIMessage({
+        action = 'resetMeter'
+    })
 end
 
 local function whitelistedVehicle()
@@ -100,7 +116,7 @@ local function getDeliveryLocation()
     NpcData.LastDeliver = NpcData.CurrentDeliver
     if not config.useTarget then -- added checks to disable distance checking if polyzone option is used
         CreateThread(function()
-            while true do
+            while NpcData.Active do
                 local pos = GetEntityCoords(cache.ped)
                 local dist = #(pos - vec3(sharedConfig.npcLocations.deliverLocations[NpcData.CurrentDeliver].x, sharedConfig.npcLocations.deliverLocations[NpcData.CurrentDeliver].y, sharedConfig.npcLocations.deliverLocations[NpcData.CurrentDeliver].z))
                 if dist < 20 then
@@ -113,14 +129,8 @@ local function getDeliveryLocation()
                             SetEntityAsNoLongerNeeded(NpcData.Npc)
                             local targetCoords = sharedConfig.npcLocations.takeLocations[NpcData.LastNpc]
                             TaskGoStraightToCoord(NpcData.Npc, targetCoords.x, targetCoords.y, targetCoords.z, 1.0, -1, 0.0, 0.0)
-                            SendNUIMessage({
-                                action = 'toggleMeter'
-                            })
                             TriggerServerEvent('qb-taxi:server:NpcPay', meterData.currentFare)
-                            meterActive = false
-                            SendNUIMessage({
-                                action = 'resetMeter'
-                            })
+                            setMeterActive(false)
 
                             pickupLocation, dropOffLocation = nil, nil
 
@@ -147,7 +157,7 @@ end
 
 local function callNpcPoly()
     CreateThread(function()
-        while not NpcData.NpcTaken do
+        while NpcData.Active and not NpcData.NpcTaken do
             if isInsidePickupZone then
                 if IsControlJustPressed(0, 38) then
                     lib.hideTextUI()
@@ -162,7 +172,6 @@ local function callNpcPoly()
                     end
 
                     meterIsOpen = true
-                    meterActive = true
 
                     lastLocation = GetEntityCoords(cache.ped)
                     SendNUIMessage({
@@ -170,9 +179,7 @@ local function callNpcPoly()
                         toggle = true,
                         meterData = config.meter
                     })
-                    SendNUIMessage({
-                        action = 'toggleMeter'
-                    })
+                    setMeterActive(true)
                     pickupLocation = GetEntityCoords(cache.ped)
                     ClearPedTasksImmediately(NpcData.Npc)
                     FreezeEntityPosition(NpcData.Npc, false)
@@ -185,6 +192,7 @@ local function callNpcPoly()
                     NpcData.NpcTaken = true
                     createNpcDelieveryLocation()
                     zone:remove()
+                    isInsidePickupZone = false
                     lib.hideTextUI()
                 end
             end
@@ -264,7 +272,7 @@ local function calculateFareAmount()
 
             meterData['distanceTraveled'] += (newDistance / 1609)
 
-            local fareAmount = 0
+            local fareAmount
 
             if config.meter.useGpsPrice and pickupLocation and dropOffLocation then
                 local totalRouteDistance = CalculateTravelDistanceBetweenPoints(pickupLocation.x, pickupLocation.y, pickupLocation.z, dropOffLocation.x, dropOffLocation.y, dropOffLocation.z) / 1609
@@ -319,19 +327,14 @@ function dropNpcPoly()
                     local veh = cache.vehicle
                     TaskLeaveVehicle(NpcData.Npc, veh, 0)
                     Wait(1000)
+                    if not NpcData.Active then return end
                     SetVehicleDoorShut(veh, 3, false)
                     SetEntityAsMissionEntity(NpcData.Npc, false, true)
                     SetEntityAsNoLongerNeeded(NpcData.Npc)
                     local targetCoords = sharedConfig.npcLocations.takeLocations[NpcData.LastNpc]
                     TaskGoStraightToCoord(NpcData.Npc, targetCoords.x, targetCoords.y, targetCoords.z, 1.0, -1, 0.0, 0.0)
-                    SendNUIMessage({
-                        action = 'toggleMeter'
-                    })
                     TriggerServerEvent('qb-taxi:server:NpcPay', meterData.currentFare)
-                    meterActive = false
-                    SendNUIMessage({
-                        action = 'resetMeter'
-                    })
+                    setMeterActive(false)
                     exports.qbx_core:Notify(locale('info.person_was_dropped_off'), 'success')
                     if NpcData.DeliveryBlip ~= nil then
                         RemoveBlip(NpcData.DeliveryBlip)
@@ -344,6 +347,7 @@ function dropNpcPoly()
                     RemovePed(NpcData.Npc)
                     resetNpcTask()
                     delieveryZone:remove()
+                    isInsideDropZone = false
                     lib.hideTextUI()
                     break
                 end
@@ -353,9 +357,27 @@ function dropNpcPoly()
     end)
 end
 
+local function endFare()
+    if NpcData.NpcBlip then RemoveBlip(NpcData.NpcBlip) end
+    if NpcData.DeliveryBlip then RemoveBlip(NpcData.DeliveryBlip) end
+    if NpcData.Npc then DeletePed(NpcData.Npc) end
+
+    if config.useTarget and NpcData.Active then
+        local fareZone = NpcData.NpcTaken and delieveryZone or zone
+        fareZone:remove()
+        if isInsidePickupZone or isInsideDropZone then lib.hideTextUI() end
+        isInsidePickupZone, isInsideDropZone = false, false
+    end
+
+    setMeterActive(false)
+
+    pickupLocation, dropOffLocation = nil, nil
+    resetNpcTask()
+end
+
 local function setLocationsBlip()
     if not config.useBlips then return end
-    local taxiBlip = AddBlipForCoord(config.locations.main.coords.x, config.locations.main.coords.y, config.locations.main.coords.z)
+    taxiBlip = AddBlipForCoord(config.locations.main.coords.x, config.locations.main.coords.y, config.locations.main.coords.z)
     SetBlipSprite(taxiBlip, 198)
     SetBlipDisplay(taxiBlip, 4)
     SetBlipScale(taxiBlip, 0.6)
@@ -366,11 +388,26 @@ local function setLocationsBlip()
     EndTextCommandSetBlipName(taxiBlip)
 end
 
+local function removeLocationsBlip()
+    if not taxiBlip then return end
+
+    RemoveBlip(taxiBlip)
+    taxiBlip = nil
+end
+
+local function hidePrompt(text)
+    local _, shownText = lib.isTextUIOpen()
+    if shownText == text then lib.hideTextUI() end
+end
+
 local function taxiGarage()
     local registeredMenu = {
         id = 'garages_depotlist',
         title = locale('menu.taxi_menu_header'),
-        options = {}
+        options = {},
+        onExit = function()
+            if garageZone and garageZone:contains(GetEntityCoords(cache.ped)) then garageZone:onEnter() end
+        end
     }
     local options = {}
     for _, v in pairs(config.allowedVehicles) do
@@ -391,6 +428,7 @@ end
 local function setupGarageZone()
     if config.useTarget then
         lib.requestModel(`a_m_m_indian_01`)
+        if taxiPed or QBX.PlayerData.job?.name ~= 'taxi' then return end
         taxiPed = CreatePed(3, `a_m_m_indian_01`, 894.93, -179.12, 74.7 - 1.0, 237.09, false, true)
         SetModelAsNoLongerNeeded(`a_m_m_indian_01`)
         SetBlockingOfNonTemporaryEvents(taxiPed, true)
@@ -437,10 +475,17 @@ local function setupGarageZone()
 end
 
 local function destroyGarageZone()
+    if taxiPed then
+        exports.ox_target:removeLocalEntity(taxiPed)
+        DeletePed(taxiPed)
+        taxiPed = nil
+    end
+
     if not garageZone then return end
 
     garageZone:remove()
     garageZone = nil
+    hidePrompt(locale('info.request_taxi'))
 end
 
 function setupTaxiParkingZone()
@@ -452,10 +497,10 @@ function setupTaxiParkingZone()
         inside = function()
             if QBX.PlayerData.job.name ~= 'taxi' then return end
             if IsControlJustPressed(0, 38) then
-                if whitelistedVehicle() then
+                if cache.vehicle and Entity(cache.vehicle).state.isJobTaxi then
                     if meterIsOpen then
                         TriggerEvent('qb-taxi:client:toggleMeter')
-                        meterActive = false
+                        if not NpcData.NpcTaken then setMeterActive(false) end
                     end
                     DeleteVehicle(cache.vehicle)
                     exports.qbx_core:Notify(locale('info.taxi_returned'), 'success')
@@ -476,6 +521,7 @@ local function destroyTaxiParkingZone()
 
     taxiParkingZone:remove()
     taxiParkingZone = nil
+    hidePrompt(locale('info.vehicle_parking'))
 end
 
 RegisterNetEvent('qb-taxi:client:TakeVehicle', function(data)
@@ -516,6 +562,7 @@ RegisterNetEvent('qb-taxi:client:DoTaxiNpc', function()
             local PedSkin = math.random(1, #config.npcSkins[Gender])
             local model = GetHashKey(config.npcSkins[Gender][PedSkin])
             lib.requestModel(model)
+            if not NpcData.CurrentNpc then return end
             NpcData.Npc = CreatePed(3, model, sharedConfig.npcLocations.takeLocations[NpcData.CurrentNpc].x, sharedConfig.npcLocations.takeLocations[NpcData.CurrentNpc].y, sharedConfig.npcLocations.takeLocations[NpcData.CurrentNpc].z - 0.98, sharedConfig.npcLocations.takeLocations[NpcData.CurrentNpc].w, true, true)
             SetModelAsNoLongerNeeded(model)
             PlaceObjectOnGroundProperly(NpcData.Npc)
@@ -540,7 +587,7 @@ RegisterNetEvent('qb-taxi:client:DoTaxiNpc', function()
             -- added checks to disable distance checking if polyzone option is used
             if not config.useTarget then
                 CreateThread(function()
-                    while not NpcData.NpcTaken do
+                    while NpcData.Active and not NpcData.NpcTaken do
 
                         local pos = GetEntityCoords(cache.ped)
                         local dist = #(pos - vec3(sharedConfig.npcLocations.takeLocations[NpcData.CurrentNpc].x, sharedConfig.npcLocations.takeLocations[NpcData.CurrentNpc].y, sharedConfig.npcLocations.takeLocations[NpcData.CurrentNpc].z))
@@ -563,16 +610,13 @@ RegisterNetEvent('qb-taxi:client:DoTaxiNpc', function()
                                     pickupLocation = GetEntityCoords(cache.ped)
 
                                     meterIsOpen = true
-                                    meterActive = true
                                     lastLocation = GetEntityCoords(cache.ped)
                                     SendNUIMessage({
                                         action = 'openMeter',
                                         toggle = true,
                                         meterData = config.meter
                                     })
-                                    SendNUIMessage({
-                                        action = 'toggleMeter'
-                                    })
+                                    setMeterActive(true)
                                     ClearPedTasksImmediately(NpcData.Npc)
                                     FreezeEntityPosition(NpcData.Npc, false)
                                     TaskEnterVehicle(NpcData.Npc, cache.vehicle, -1, freeSeat, 1.0, 0)
@@ -688,16 +732,27 @@ CreateThread(function()
 end)
 
 local function init()
-    if QBX.PlayerData.job.name == 'taxi' then
-        setupGarageZone()
-        setupTaxiParkingZone()
-        setLocationsBlip()
-    end
+    local isTaxiDriver = QBX.PlayerData.job?.name == 'taxi'
+    if isTaxiDriver and taxiParkingZone then return end
+
+    destroyGarageZone()
+    destroyTaxiParkingZone()
+    removeLocationsBlip()
+    if not isTaxiDriver then return end
+
+    setupTaxiParkingZone()
+    setLocationsBlip()
+    setupGarageZone()
 end
 
 RegisterNetEvent('QBCore:Client:OnJobUpdate', function()
-    destroyGarageZone()
-    destroyTaxiParkingZone()
+    init()
+end)
+
+RegisterNetEvent('qbx_core:client:onGroupUpdate', function(groupName, grade)
+    if groupName ~= 'taxi' or grade then return end
+
+    Wait(1000) -- SetJob removes the old grade first and adds the new one right after
     init()
 end)
 
@@ -708,6 +763,12 @@ end)
 
 RegisterNetEvent('QBCore:Client:OnPlayerUnload', function()
     isLoggedIn = false
+    endFare()
+    init()
+end)
+
+AddEventHandler('onResourceStop', function(resource)
+    if resource == cache.resource and taxiPed then DeletePed(taxiPed) end
 end)
 
 CreateThread(function()
